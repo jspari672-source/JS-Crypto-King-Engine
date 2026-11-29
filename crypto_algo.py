@@ -1,0 +1,384 @@
+import os
+import json
+import datetime as dt
+import xml.etree.ElementTree as ET
+import pandas as pd
+import yfinance as yf
+import requests
+
+CFG = {
+    "telegram_token": "",
+    "default_chat_id": "",
+    "state_file": "js_crypto_ultimate_state.json",
+    "fallback_usdt_inr": 86.5,
+    "min_vol_ratio": 1.8,
+    "whale_vol_ratio": 3.0,
+    "sl_pct": 0.03,
+    "t1_pct": 0.06,
+    "t2_pct": 0.10,
+}
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+COINS = {
+    "BTC-USD": "Layer-1 / King", "ETH-USD": "Layer-1 / Smart Contract",
+    "SOL-USD": "Layer-1 / High Speed", "BNB-USD": "Exchange / Layer-1",
+    "XRP-USD": "Payments", "ADA-USD": "Layer-1",
+    "DOGE-USD": "Meme / Payments", "AVAX-USD": "Layer-1",
+    "LINK-USD": "Oracle / DeFi", "DOT-USD": "Interoperability",
+    "SUI-USD": "Layer-1 / Move", "APT-USD": "Layer-1 / Move",
+    "NEAR-USD": "AI / Layer-1", "RENDER-USD": "AI / GPU",
+    "FET-USD": "AI / Agents", "TAO-USD": "AI / Bittensor",
+    "GRT-USD": "AI / Indexing", "FIL-USD": "DePIN / Storage",
+    "INJ-USD": "DeFi / Layer-1", "UNI-USD": "DeFi / DEX",
+    "AAVE-USD": "DeFi / Lending", "MKR-USD": "DeFi / RWA",
+    "RUNE-USD": "DeFi / Cross-Chain", "JUP-USD": "Solana DeFi",
+    "ARB-USD": "Layer-2 / ETH", "OP-USD": "Layer-2 / ETH",
+    "POL-USD": "Layer-2 / Polygon", "IMX-USD": "Layer-2 / Gaming",
+    "STRK-USD": "Layer-2 / ZK", "ATOM-USD": "Cosmos Ecosystem",
+    "LTC-USD": "Payments", "BCH-USD": "Payments",
+    "TON-USD": "Telegram Ecosystem", "TRX-USD": "Payments / Stablecoin",
+    "SHIB-USD": "Meme", "PEPE-USD": "Meme",
+    "WIF-USD": "Solana Meme", "BONK-USD": "Solana Meme",
+    "FLOKI-USD": "Meme", "SEI-USD": "Layer-1 / Trading",
+    "ONDO-USD": "RWA / Finance", "GALA-USD": "Gaming",
+    "SAND-USD": "Metaverse / Gaming", "AXS-USD": "Gaming",
+    "XLM-USD": "Payments", "HBAR-USD": "Enterprise / Layer-1",
+    "VET-USD": "Supply Chain", "ALGO-USD": "Layer-1",
+    "ICP-USD": "Web3 Cloud", "XMR-USD": "Privacy"
+}
+
+CRYPTO_INDICES = {
+    "BTC-USD": "BITCOIN (BTC)",
+    "ETH-USD": "ETHEREUM (ETH)",
+    "SOL-USD": "SOLANA (SOL)",
+    "BNB-USD": "BINANCE (BNB)",
+    "XRP-USD": "RIPPLE (XRP)",
+    "DOGE-USD": "DOGECOIN (DOGE)",
+    "ADA-USD": "CARDANO (ADA)"
+}
+
+NEWS_KEYWORDS = [
+    "sec", "etf", "fed", "rate", "hack", "ban", "binance", "blackrock",
+    "bitcoin", "ethereum", "solana", "surge", "crash", "rally", "dump",
+    "whale", "approval", "regulation", "trump", "powell", "record", "all-time"
+]
+
+def now_ist():
+    return dt.datetime.now(IST).replace(tzinfo=None)
+
+def get_live_usdt_inr():
+    try:
+        df = yf.download("INR=X", period="2d", interval="1h", progress=False)
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        if not df.empty:
+            return round(float(df["Close"].iloc[-1]), 2)
+    except Exception:
+        pass
+    return CFG["fallback_usdt_inr"]
+
+def get_global_macro_metrics():
+    mcap_str, vol_str, btc_dom, eth_dom, fng_str = "N/A", "N/A", "N/A", "N/A", "N/A"
+    try:
+        g = requests.get("https://api.coingecko.com/api/v3/global", timeout=10).json().get("data", {})
+        total_mcap = g.get("total_market_cap", {}).get("usd", 0)
+        total_vol = g.get("total_volume", {}).get("usd", 0)
+        mcap_chg = g.get("market_cap_change_percentage_24h_usd", 0)
+        dom = g.get("market_cap_percentage", {})
+        if total_mcap:
+            mcap_str = f"${total_mcap/1e12:.2f}T ({mcap_chg:+.2f}%)"
+        if total_vol:
+            vol_str = f"${total_vol/1e9:.1f}B"
+        if dom.get("btc"):
+            btc_dom = f"{dom['btc']:.1f}%"
+        if dom.get("eth"):
+            eth_dom = f"{dom['eth']:.1f}%"
+    except Exception:
+        pass
+
+    try:
+        fg = requests.get("https://api.alternative.me/fng/?limit=1", timeout=10).json().get("data", [{}])[0]
+        if fg.get("value"):
+            fng_str = f"{fg['value']}/100 ({fg.get('value_classification', '')})"
+    except Exception:
+        pass
+
+    return mcap_str, vol_str, btc_dom, eth_dom, fng_str
+
+def get_active_chat_ids():
+    if not CFG["telegram_token"]:
+        return []
+    ids = {str(CFG["default_chat_id"])} if CFG["default_chat_id"] else set()
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{CFG['telegram_token']}/getUpdates", timeout=10).json()
+        for item in r.get("result", []):
+            cid = item.get("message", {}).get("chat", {}).get("id")
+            if cid:
+                ids.add(str(cid))
+    except Exception:
+        pass
+    return list(ids)
+
+def notify(msg, chat_ids):
+    print(f"[{now_ist():%d-%b %I:%M %p}]\n{msg}\n")
+    if not CFG["telegram_token"] or not chat_ids:
+        return
+    for cid in chat_ids:
+        try:
+            res = requests.post(
+                f"https://api.telegram.org/bot{CFG['telegram_token']}/sendMessage",
+                data={"chat_id": cid, "text": msg},
+                timeout=15,
+            )
+            print(f"Telegram send to {cid} -> Status {res.status_code}")
+        except Exception as e:
+            print("Telegram send error:", e)
+
+def load_state():
+    default = {
+        "init": False,
+        "morning_date": "",
+        "night_date": "",
+        "seen_news": [],
+        "alerted_cooldown": {},
+        "active_trades": {}
+    }
+    if os.path.exists(CFG["state_file"]):
+        try:
+            with open(CFG["state_file"]) as f:
+                return {**default, **json.load(f)}
+        except Exception:
+            pass
+    return default
+
+def save_state(state):
+    state["seen_news"] = state["seen_news"][-60:]
+    with open(CFG["state_file"], "w") as f:
+        json.dump(state, f, indent=2)
+
+def compute_rsi(series, period=14):
+    delta = series.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1/period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1/period, adjust=False).mean()
+    rs = gain / loss.replace(0, 1e-9)
+    return 100 - (100 / (1 + rs))
+
+def fmt_price(p):
+    if p >= 100:
+        return f"${p:,.2f}"
+    elif p >= 1:
+        return f"${p:,.4f}"
+    else:
+        return f"${p:,.6f}"
+
+def check_breaking_crypto_news(state, chat_ids):
+    feeds = [
+        "https://www.coindesk.com/arc/outboundfeeds/rss/",
+        "https://cointelegraph.com/rss",
+        "https://decrypt.co/feed",
+        "https://bitcoinmagazine.com/.rss/full/"
+    ]
+    alerts = []
+    for url in feeds:
+        try:
+            r = requests.get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"})
+            root = ET.fromstring(r.content)
+            for item in root.findall(".//item")[:4]:
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                if not title or title in state["seen_news"]:
+                    continue
+                state["seen_news"].append(title)
+                if any(k in title.lower() for k in NEWS_KEYWORDS):
+                    alerts.append(f"• {title}\n  🔗 {link}")
+        except Exception:
+            pass
+
+    if alerts:
+        notify("📰 BREAKING CRYPTO MARKET NEWS ALERT\n━━━━━━━━━━━━━━━━━━━━━━\n" + "\n\n".join(alerts[:4]), chat_ids)
+
+def get_crypto_index_summary(movers, usdt_inr):
+    mcap, vol24, btc_dom, eth_dom, fng = get_global_macro_metrics()
+    lines = [
+        "🌐 GLOBAL CRYPTO MARKET A-TO-Z REPORT",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        f"💰 Global Market Cap: {mcap}",
+        f"🔄 24h Global Volume: {vol24}",
+        f"👑 Dominance: BTC {btc_dom} | ETH {eth_dom}",
+        f"😱 Fear & Greed Index: {fng}",
+        f"💱 Live USDT/INR Rate: ₹{usdt_inr}",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "📊 TOP 7 CRYPTO INDEX COINS:"
+    ]
+    btc_chg = 0.0
+    alt_chgs = []
+
+    for ticker, name in CRYPTO_INDICES.items():
+        if ticker in movers:
+            curr, chg = movers[ticker]
+            if ticker == "BTC-USD":
+                btc_chg = chg
+            else:
+                alt_chgs.append(chg)
+            icon = "🟢" if chg >= 0 else "🔴"
+            lines.append(f"{icon} {name}: {fmt_price(curr)} ({chg:+.2f}%)")
+
+    avg_alt = sum(alt_chgs) / len(alt_chgs) if alt_chgs else 0.0
+    if btc_chg > 1.5 and avg_alt > btc_chg:
+        mood = "STRONG ALTSEASON (High Buying)"
+    elif btc_chg > 0.5:
+        mood = "BULLISH (Uptrend Active)"
+    elif btc_chg < -1.5:
+        mood = "BEARISH / SELLING PRESSURE"
+    else:
+        mood = "SIDEWAYS / CONSOLIDATION"
+
+    sorted_m = sorted(movers.items(), key=lambda x: x[1][1], reverse=True)
+    top_g = ", ".join([f"{k.replace('-USD','')}({v[1]:+.1f}%)" for k, v in sorted_m[:3]]) if sorted_m else "N/A"
+    top_l = ", ".join([f"{k.replace('-USD','')}({v[1]:+.1f}%)" for k, v in sorted_m[-3:]]) if sorted_m else "N/A"
+
+    lines.append("━━━━━━━━━━━━━━━━━━━━━━")
+    lines.append(f"🧭 Market Mood: {mood}")
+    lines.append(f"🚀 Top Gainers (24h): {top_g}")
+    lines.append(f"🔻 Top Losers (24h): {top_l}")
+    return "\n".join(lines)
+
+def analyze_coin(ticker, category, usdt_inr, movers):
+    try:
+        df = yf.download(ticker, period="14d", interval="1h", progress=False)
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        if len(df) < 210:
+            return None
+
+        close, high, low, vol = df["Close"], df["High"], df["Low"], df["Volume"]
+        curr_price = float(close.iloc[-1])
+        prev_1h = float(close.iloc[-2])
+        prev_24h = float(close.iloc[-25])
+        chg_1h = ((curr_price - prev_1h) / prev_1h) * 100
+        chg_24h = ((curr_price - prev_24h) / prev_24h) * 100
+        movers[ticker] = (curr_price, chg_24h)
+
+        ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-1])
+        ema50 = float(close.ewm(span=50, adjust=False).mean().iloc[-1])
+        ema200 = float(close.ewm(span=200, adjust=False).mean().iloc[-1])
+        rsi = float(compute_rsi(close, 14).iloc[-1])
+
+        avg_vol_20 = float(vol.iloc[-21:-1].mean())
+        vol_ratio = float(vol.iloc[-1]) / avg_vol_20 if avg_vol_20 > 0 else 0
+
+        high_14d, low_14d = float(high.max()), float(low.min())
+        prev_20h_high = float(high.iloc[-21:-1].max())
+        prev_20h_low = float(low.iloc[-21:-1].min())
+
+        side = None
+        trigger_type = "CONFIRMED TECHNICAL BREAKOUT"
+
+        if (curr_price > ema20 > ema50) and (curr_price > ema200) and (55 <= rsi <= 72) and (chg_24h >= 2.0):
+            if (curr_price >= prev_20h_high * 0.996) and (vol_ratio >= CFG["min_vol_ratio"]):
+                side = "BUY"
+        elif (curr_price < ema20 < ema50) and (curr_price < ema200) and (28 <= rsi <= 45) and (chg_24h <= -2.0):
+            if (curr_price <= prev_20h_low * 1.004) and (vol_ratio >= CFG["min_vol_ratio"]):
+                side = "SELL"
+
+        if not side and vol_ratio >= CFG["whale_vol_ratio"] and abs(chg_1h) >= 3.5:
+            side = "BUY" if chg_1h > 0 else "SELL"
+            trigger_type = "🚨 BIG NEWS / WHALE VOLUME SHOCK"
+
+        if side:
+            sl = curr_price * (1 - CFG["sl_pct"]) if side == "BUY" else curr_price * (1 + CFG["sl_pct"])
+            t1 = curr_price * (1 + CFG["t1_pct"]) if side == "BUY" else curr_price * (1 - CFG["t1_pct"])
+            t2 = curr_price * (1 + CFG["t2_pct"]) if side == "BUY" else curr_price * (1 - CFG["t2_pct"])
+
+            return {
+                "side": side, "trigger": trigger_type, "symbol": ticker.replace("-USD", "/USDT"),
+                "category": category, "price": curr_price, "inr_price": round(curr_price * usdt_inr, 2),
+                "chg_1h": round(chg_1h, 2), "chg_24h": round(chg_24h, 2), "rsi": round(rsi, 1),
+                "vol_ratio": round(vol_ratio, 1), "ema20": ema20, "ema50": ema50, "ema200": ema200,
+                "high_14d": high_14d, "low_14d": low_14d, "support": prev_20h_low,
+                "resistance": prev_20h_high, "sl": sl, "t1": t1, "t2": t2
+            }
+    except Exception:
+        pass
+    return None
+
+def track_crypto_trades(state, chat_ids):
+    closed = []
+    trades = state.get("active_trades", {})
+    for ticker, trade in list(trades.items()):
+        try:
+            df = yf.download(ticker, period="1d", interval="15m", progress=False)
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            if df.empty:
+                continue
+            ltp = float(df["Close"].iloc[-1])
+            sym = ticker.replace("-USD", "/USDT")
+            side = trade.get("side", "BUY")
+
+            t1_hit = (ltp >= trade["t1"]) if side == "BUY" else (ltp <= trade["t1"])
+            t2_hit = (ltp >= trade["t2"]) if side == "BUY" else (ltp <= trade["t2"])
+            sl_hit = (ltp <= trade["sl"]) if side == "BUY" else (ltp >= trade["sl"])
+
+            if t1_hit and not trade.get("t1_hit"):
+                trade["t1_hit"] = True
+                notify(f"🎯 CRYPTO {side} TARGET 1 HIT! | {sym}\nEntry: {fmt_price(trade['entry'])} -> Current: {fmt_price(ltp)} (+6%)\n✅ 50% Profit book karein aur SL ko Entry par trail karein!", chat_ids)
+            elif t2_hit:
+                notify(f"🏆 CRYPTO {side} TARGET 2 HIT! | {sym}\nEntry: {fmt_price(trade['entry'])} -> Exit: {fmt_price(ltp)} (+10%)\n💰 Poora profit book karein!", chat_ids)
+                closed.append(ticker)
+            elif sl_hit:
+                notify(f"🛑 CRYPTO {side} STOP-LOSS HIT! | {sym}\nEntry: {fmt_price(trade['entry'])} -> Exit: {fmt_price(ltp)} (-3%)\n⚠️ Position exit karein.", chat_ids)
+                closed.append(ticker)
+        except Exception:
+            pass
+
+    for ticker in closed:
+        del trades[ticker]
+
+def main():
+    state = load_state()
+    chat_ids = get_active_chat_ids()
+    usdt_inr = get_live_usdt_inr()
+    n = now_ist()
+    today_str = n.strftime("%Y-%m-%d")
+    now_ts = int(dt.datetime.now(dt.timezone.utc).timestamp())
+
+    track_crypto_trades(state, chat_ids)
+
+    movers = {}
+    pending_signals = []
+
+    for ticker, category in COINS.items():
+        res = analyze_coin(ticker, category, usdt_inr, movers)
+        last_alert = state["alerted_cooldown"].get(ticker, 0)
+        if res and (now_ts - last_alert) >= (6 * 3600) and ticker not in state["active_trades"]:
+            state["alerted_cooldown"][ticker] = now_ts
+            state["active_trades"][ticker] = {"side": res["side"], "entry": res["price"], "sl": res["sl"], "t1": res["t1"], "t2": res["t2"], "t1_hit": False}
+            pending_signals.append(res)
+
+    if not state["init"]:
+        state["init"] = True
+        notify("🚀 JS ULTIMATE CRYPTO A-TO-Z BOT LIVE (24x7)!\n✅ Global Market Cap, BTC/ETH Dominance & Fear/Greed Index\n✅ Top 50 Crypto Coins (Layer-1, AI, DeFi, Layer-2, Meme, RWA)\n✅ 4-Source Breaking News + Whale Shock + BUY/SELL Signals", chat_ids)
+        notify(get_crypto_index_summary(movers, usdt_inr), chat_ids)
+
+    check_breaking_crypto_news(state, chat_ids)
+
+    if n.hour == 9 and 0 <= n.minute <= 20 and state["morning_date"] != today_str:
+        state["morning_date"] = today_str
+        notify("🌅 GOOD MORNING CRYPTO TRADER!\n\n" + get_crypto_index_summary(movers, usdt_inr), chat_ids)
+
+    if n.hour == 21 and 0 <= n.minute <= 20 and state["night_date"] != today_str:
+        state["night_date"] = today_str
+        active_list = ", ".join([f"{k.replace('-USD', '')}({v.get('side','BUY')})" for k, v in state["active_trades"].items()]) or "None"
+        notify("🌙 NIGHT CRYPTO MARKET UPDATE\n\n" + get_crypto_index_summary(movers, usdt_inr) + f"\n\n📌 Active Crypto Positions: {active_list}", chat_ids)
+
+    for res in pending_signals:
+        side_icon = "🟢 CONFIRMED BUY (LONG)" if res["side"] == "BUY" else "🔴 CONFIRMED SELL (SHORT)"
+        msg = f"{side_icon}\n⚡ Trigger: {res['trigger']}\n━━━━━━━━━━━━━━━━━━━━━━\n🪙 Coin: {res['symbol']} ({res['category']})\n📍 ENTRY: {fmt_price(res['price'])} (~₹{res['inr_price']:,}) [1h: {res['chg_1h']:+.2f}% | 24h: {res['chg_24h']:+.2f}%]\n🛑 STOP-LOSS: {fmt_price(res['sl'])} (3%)\n🎯 TARGET 1: {fmt_price(res['t1'])} (6%)\n🏆 TARGET 2: {fmt_price(res['t2'])} (10%)\n━━━━━━━━━━━━━━━━━━━━━━\n📋 COIN A-TO-Z TECHNICAL DATA:\n• EMA Levels: 20E {fmt_price(res['ema20'])} | 50E {fmt_price(res['ema50'])} | 200E {fmt_price(res['ema200'])}\n• RSI (14): {res['rsi']}\n• Volume Spike: {res['vol_ratio']}x (20-Hour Avg se zyada)\n• 14D High/Low: {fmt_price(res['high_14d'])} / {fmt_price(res['low_14d'])}\n• Support: {fmt_price(res['support'])} | Resistance: {fmt_price(res['resistance'])}"
+        notify(msg, chat_ids)
+
+    save_state(state)
+
+if __name__ == "__main__":
+    main()
