@@ -1,0 +1,35 @@
+name: JS Ultimate Crypto A-to-Z Algo
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-crypto:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install yfinance pandas requests
+
+      - name: Run Crypto Algo
+        run: python "JS Crypto Ultimate A-to-Z"
+
+      - name: Save Bot State
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add js_crypto_ultimate_state.json || true
+          git commit -m "Update crypto state" || exit 0
+          git push
