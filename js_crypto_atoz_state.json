@@ -1,0 +1,22 @@
+{
+  "init": true,
+  "morning_date": "",
+  "night_date": "",
+  "last_update_id": 0,
+  "seen_news": [
+    "Amazon releases free coding AI tool Ergo that takes on Anthropic, a company it backs",
+    "World\u2019s second-largest Perp DEX opens registrations for its VAR token airdrop",
+    "Kalshi to stop taking sports bets from New Yorkers under 21",
+    "Binance serves North Korean hackers a court order via 23,444 tiny bitcoin payments",
+    "Bitcoin spot trading volume surged up to 46% in November: CryptoQuant data",
+    "Trump-backed World Liberty faces OCC review over USD1 depeg",
+    "Fireblocks claims 95% cut in quantum-safe Bitcoin computing costs",
+    "Bitcoin ETF outflow streak nears record as holders face 25% losses",
+    "OCC to 'Look Into' World Liberty's USD1 Depeg, Comptroller Tells Congress",
+    "OpenAI Wants to Limit How Much Smarter AI Can Get Than Humans",
+    "Amazon Unveils Ergo, a Massive Open AI Model for Agentic Coding",
+    "Nvidia\u2019s Jensen Huang Tells Congress He Didn\u2019t Believe Alice Huang Was a Chinese Spy"
+  ],
+  "alerted_cooldown": {},
+  "active_trades": {}
+}
