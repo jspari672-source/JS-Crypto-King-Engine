@@ -220,6 +220,52 @@ def compute_adx_atr(df, period=14):
     return float(adx.iloc[-1]), float(atr.iloc[-1])
 
 
+# ADDED FEATURE 1 & 2: SR Channel (10) + EMA Cross (9, 15) Detector
+def get_sr_channel_10_and_ema_cross(df):
+    ema9_s = df["Close"].ewm(span=9, adjust=False).mean()
+    ema15_s = df["Close"].ewm(span=15, adjust=False).mean()
+
+    ema9_now, ema15_now = float(ema9_s.iloc[-1]), float(ema15_s.iloc[-1])
+    ema9_prev, ema15_prev = float(ema9_s.iloc[-2]), float(ema15_s.iloc[-2])
+
+    fresh_bull_cross = (ema9_prev <= ema15_prev) and (ema9_now > ema15_now)
+    fresh_bear_cross = (ema9_prev >= ema15_prev) and (ema9_now < ema15_now)
+
+    # SR Channel (10) - Pichhli 10 candles ka Red Resistance & Green Support Zone
+    lookback = df.iloc[-11:-1]
+    res_top = float(lookback["High"].max())
+    res_bottom = float(lookback[["Open", "Close"]].max(axis=1).max())
+    sup_bottom = float(lookback["Low"].min())
+    sup_top = float(lookback[["Open", "Close"]].min(axis=1).min())
+
+    curr_close = float(df["Close"].iloc[-1])
+    res_breakout = curr_close > res_top
+    sup_breakdown = curr_close < sup_bottom
+
+    if res_breakout and (ema9_now > ema15_now):
+        sr_status = "RESISTANCE BREAKOUT (BUY) 🚀"
+    elif sup_breakdown and (ema9_now < ema15_now):
+        sr_status = "SUPPORT BREAKDOWN (SELL) 📉"
+    elif fresh_bull_cross:
+        sr_status = "FRESH EMA 9/15 BULLISH CROSS ⚡"
+    elif fresh_bear_cross:
+        sr_status = "FRESH EMA 9/15 BEARISH CROSS ⚡"
+    else:
+        sr_status = "INSIDE SR CHANNEL (10)"
+
+    return {
+        "res_top": res_top,
+        "res_bottom": res_bottom,
+        "sup_top": sup_top,
+        "sup_bottom": sup_bottom,
+        "res_breakout": res_breakout,
+        "sup_breakdown": sup_breakdown,
+        "fresh_bull_cross": fresh_bull_cross,
+        "fresh_bear_cross": fresh_bear_cross,
+        "sr_status": sr_status
+    }
+
+
 def calculate_crypto_anti_hunt_sl(df, curr_price, side, atr):
     high, low = df["High"], df["Low"]
     if pd.isna(atr) or atr <= 0:
@@ -355,6 +401,9 @@ def analyze_coin(ticker, category, usdt_inr, movers, sector_perf, btc_chg_24h):
         rsi = float(compute_rsi(close, 14).iloc[-1])
         adx, atr = compute_adx_atr(df, 14)
 
+        # SR Channel (10) + EMA Cross (9, 15) Check
+        sr_ema = get_sr_channel_10_and_ema_cross(df)
+
         # 24H Rolling VWAP
         tp = (high + low + close) / 3
         vwap_24h = float((tp.iloc[-24:] * vol.iloc[-24:]).sum() / max(vol.iloc[-24:].sum(), 1e-9))
@@ -391,6 +440,19 @@ def analyze_coin(ticker, category, usdt_inr, movers, sector_perf, btc_chg_24h):
                 side = "SELL"
                 score = 75 + (15 if htf_bear else 5) + min(10, int((vol_ratio - 1.5) * 5))
 
+        # ADDED: Confirmed SR Channel (10) + EMA Cross (9, 15) Signal Trigger
+        if not side and (sr_ema["res_breakout"] or sr_ema["fresh_bull_cross"]) and (ema9 > ema15) and (curr_price > ema50) and (curr_price > vwap_24h):
+            if (50 <= rsi <= 72) and (adx >= 18) and (ticker == "BTC-USD" or btc_chg_24h > -2.5):
+                side = "BUY"
+                trigger_type = f"📊 SR CHANNEL (10) + EMA (9,15) CONFIRMED BUY ({sr_ema['sr_status']})"
+                score = 84 + (10 if htf_bull else 4)
+
+        elif not side and (sr_ema["sup_breakdown"] or sr_ema["fresh_bear_cross"]) and (ema9 < ema15) and (curr_price < ema50) and (curr_price < vwap_24h):
+            if (28 <= rsi <= 50) and (adx >= 18):
+                side = "SELL"
+                trigger_type = f"📊 SR CHANNEL (10) + EMA (9,15) CONFIRMED SELL ({sr_ema['sr_status']})"
+                score = 84 + (10 if htf_bear else 4)
+
         # Whale Shock Override
         if not side and vol_ratio >= CFG["whale_vol_ratio"] and abs(chg_1h) >= 3.5:
             side = "BUY" if chg_1h > 0 else "SELL"
@@ -412,6 +474,9 @@ def analyze_coin(ticker, category, usdt_inr, movers, sector_perf, btc_chg_24h):
                 "ema9": ema9, "ema15": ema15, "ema50": ema50, "ema200": ema200,
                 "high_14d": high_14d, "low_14d": low_14d,
                 "support": prev_20h_low, "resistance": prev_20h_high,
+                "sr_status": sr_ema["sr_status"],
+                "sr_res_zone": f"{fmt_price(sr_ema['res_bottom'])} – {fmt_price(sr_ema['res_top'])}",
+                "sr_sup_zone": f"{fmt_price(sr_ema['sup_bottom'])} – {fmt_price(sr_ema['sup_top'])}",
                 "sl": sl, "sl_pct": sl_pct, "sl_note": sl_note, "t1": t1, "t2": t2
             }
     except Exception:
@@ -490,7 +555,7 @@ def main():
 
     if not state["init"]:
         state["init"] = True
-        notify("🚀 JS CRYPTO A-TO-Z BOT LIVE (24x7)!\n✅ EMA 9/15 + 4H/1H Multi-Timeframe + VWAP + ADX + BTC Guard\n✅ 4-Layer Anti-Hunt Stop-Loss + Auto Breakeven Trailing SL\n✅ Commands: /report | /positions | /status", chat_ids)
+        notify("🚀 JS CRYPTO A-TO-Z BOT LIVE (24x7)!\n✅ EMA Cross (9, 15) + SR Channel (10) + 4H/1H + VWAP + ADX + BTC Guard\n✅ 4-Layer Anti-Hunt Stop-Loss + Auto Breakeven Trailing SL\n✅ Commands: /report | /positions | /status", chat_ids)
         notify(get_crypto_index_summary(movers, sector_perf, usdt_inr), chat_ids)
 
     for cid, cmd in commands:
@@ -534,6 +599,8 @@ def main():
             f"🏆 TARGET 2: {fmt_price(res['t2'])} (Full Exit)\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"📋 COIN A-TO-Z INSTITUTIONAL DATA:\n"
+            f"• SR Channel (10): {res['sr_status']}\n"
+            f"• SR Resistance (Red): {res['sr_res_zone']} | SR Support (Green): {res['sr_sup_zone']}\n"
             f"• HTF Trend: {res['htf_trend']} | VWAP: {fmt_price(res['vwap'])}\n"
             f"• Momentum: ADX {res['adx']} | RSI {res['rsi']} | Vol {res['vol_ratio']}x\n"
             f"• EMAs: 9E {fmt_price(res['ema9'])} | 15E {fmt_price(res['ema15'])} | 50E {fmt_price(res['ema50'])} | 200E {fmt_price(res['ema200'])}\n"
