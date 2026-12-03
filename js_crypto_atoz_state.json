@@ -1,8 +1,13 @@
 {
+  "last_update_id": 0,
+  "alerted_cooldown": {
+    "RENDER-USD": 1796300539.305627,
+    "FET-USD": 1796300539.305627,
+    "MKR-USD": 1796300539.305627
+  },
   "init": true,
   "morning_date": "",
   "night_date": "",
-  "last_update_id": 0,
   "seen_news": [
     "Amazon releases free coding AI tool Ergo that takes on Anthropic, a company it backs",
     "World\u2019s second-largest Perp DEX opens registrations for its VAR token airdrop",
@@ -38,6 +43,5 @@
     "Bitcoin Plunges Double Digits as Big Tech Urges Switch to Post-Quantum Cryptography",
     "'You Did This to Yourself': Four Brits Charged Over LA-Area Crypto Kidnapping"
   ],
-  "alerted_cooldown": {},
   "active_trades": {}
 }
