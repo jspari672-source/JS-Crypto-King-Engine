@@ -2,7 +2,9 @@ name: JS Crypto A-to-Z 24x7 Bot
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '*/10 * * * *'   # Har 10 minute mein scan
+    - cron: '*/15 * * * *'   # Har 15 minute mein scan
+    - cron: '*/20 * * * *'   # Har 20 minute mein scan
   workflow_dispatch:
 
 permissions:
